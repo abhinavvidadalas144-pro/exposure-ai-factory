@@ -41,8 +41,10 @@ type planCandidate struct {
 	depID         string
 	pkg           string
 	targetVer     Version
+	horizon       int64
 	avoidedLoss   float64
 	immediateGain float64
+	netScore      float64
 	closedCount   int
 }
 
@@ -194,6 +196,7 @@ func ComputeOptimalPlan(
 					depID:         depID,
 					pkg:           pv.Package,
 					targetVer:     bestVer,
+					horizon:       horizon,
 					avoidedLoss:   bestAvoided,
 					immediateGain: bestImmediate,
 					closedCount:   bestClosed,
@@ -202,8 +205,27 @@ func ComputeOptimalPlan(
 		}
 	}
 
+	lambda := 0.0
+	if len(candidates) > int(slots) {
+		gains := make([]float64, len(candidates))
+		for i, c := range candidates {
+			gains[i] = c.immediateGain
+		}
+		sort.Slice(gains, func(i, j int) bool {
+			return gains[i] > gains[j]
+		})
+		lambda = gains[int(slots)-1]
+	}
+
+	for i := range candidates {
+		candidates[i].netScore = candidates[i].avoidedLoss - float64(candidates[i].horizon-1)*lambda
+	}
+
 	sort.Slice(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
+		if !almostEqual(a.netScore, b.netScore) {
+			return a.netScore > b.netScore
+		}
 		if !almostEqual(a.avoidedLoss, b.avoidedLoss) {
 			return a.avoidedLoss > b.avoidedLoss
 		}

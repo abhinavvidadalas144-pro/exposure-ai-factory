@@ -205,3 +205,73 @@ func TestComputeOptimalPlanMaxVolumeLatency(t *testing.T) {
 		t.Fatalf("max-volume plan took %v, expected < 200ms", elapsed)
 	}
 }
+
+func TestComputeOptimalPlanCongestedShadowPrice(t *testing.T) {
+	v100, _ := ParseVersion("1.0.0")
+	v110, _ := ParseVersion("1.1.0")
+	s100 := "1.0.0"
+	s110 := "1.1.0"
+
+	// d-weekly has low immediate criticality (1 * 80 = 80) but gap=7 (avoidedLoss=560).
+	// d-daily has high immediate criticality (5 * 80 = 400) and gap=1 (avoidedLoss=400).
+	// Under congestion (slots=1 < 2 candidates), lambda=400, so d-daily netScore=400 > d-weekly netScore=560-6*400=-1840.
+	deps := map[string]*Deployment{
+		"d-weekly": {
+			DeploymentID: "d-weekly",
+			TeamID:       "t1",
+			Criticality:  1,
+			Windows:      []int{0},
+			Packages:     map[string]Version{"liba": v100},
+			PkgList:      []PackageVer{{Package: "liba", Version: "1.0.0"}},
+		},
+		"d-daily": {
+			DeploymentID: "d-daily",
+			TeamID:       "t1",
+			Criticality:  5,
+			Windows:      []int{0, 1, 2, 3, 4, 5, 6},
+			Packages:     map[string]Version{"liba": v100},
+			PkgList:      []PackageVer{{Package: "liba", Version: "1.0.0"}},
+		},
+	}
+
+	rels := map[string][]Release{
+		"liba": {
+			{Package: "liba", Version: "1.0.0", Ver: v100, Day: 0},
+			{Package: "liba", Version: "1.1.0", Ver: v110, Day: 1},
+		},
+	}
+
+	advs := map[string][]*Advisory{
+		"liba": {
+			{
+				AdvisoryID:   "A1",
+				Package:      "liba",
+				Ranges:       []Range{{Introduced: &v100, IntroStr: &s100, Fixed: &v110, FixedStr: &s110}},
+				Severity:     80,
+				Likelihood:   0,
+				PublishedDay: 1,
+			},
+		},
+	}
+
+	openByDep := map[string]map[string]*Exposure{
+		"d-weekly": {
+			"A1": {DeploymentID: "d-weekly", AdvisoryID: "A1", Package: "liba", Version: "1.0.0", Ver: v100, OpenedDay: 1, FixBy: 31},
+		},
+		"d-daily": {
+			"A1": {DeploymentID: "d-daily", AdvisoryID: "A1", Package: "liba", Version: "1.0.0", Ver: v100, OpenedDay: 1, FixBy: 31},
+		},
+	}
+
+	plan1 := ComputeOptimalPlan(7, 1, deps, rels, advs, openByDep)
+	if len(plan1.Upgrades) != 1 || plan1.Upgrades[0].DeploymentID != "d-daily" {
+		t.Fatalf("expected congested slot to pick high-weight d-daily, got %+v", plan1.Upgrades)
+	}
+
+	// Rule 4: with slots=2, both must still be scheduled.
+	plan2 := ComputeOptimalPlan(7, 2, deps, rels, advs, openByDep)
+	if len(plan2.Upgrades) != 2 {
+		t.Fatalf("Rule 4 violated: expected 2 upgrades when slots=2, got %d", len(plan2.Upgrades))
+	}
+}
+
