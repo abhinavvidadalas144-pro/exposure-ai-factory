@@ -1,0 +1,8 @@
+.DS_Store
+*.log
+*.tmp
+wal.log
+/data/
+__pycache__/
+*.pyc
+.venv/
